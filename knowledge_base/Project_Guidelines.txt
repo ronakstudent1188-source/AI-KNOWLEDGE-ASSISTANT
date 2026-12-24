@@ -1,0 +1,10 @@
+Internal Project Development Guidelines
+
+1. Code Quality and Modularity:
+All Python projects must be modularized using distinct functions rather than a single monolithic script. Global variables should be minimized, and code must follow PEP 8 style conventions.
+
+2. Version Control and Collaboration:
+Developers must use Git for version control. Direct pushes to the main branch are strictly prohibited. All features must be developed on a separate branch and merged via a pull request after peer review.
+
+3. Documentation and Testing:
+Every script must include a clear README.md file explaining setup instructions, dependencies, and execution commands. Functions should be documented with descriptive names and basic inline comments where necessary.

@@ -1,0 +1,10 @@
+Information Technology (IT) Frequently Asked Questions
+
+Q: How do I reset my corporate VPN password?
+A: You can reset your VPN password by navigating to the internal security portal at security.internal/reset. If your account is locked out, you must contact the IT helpdesk directly.
+
+Q: What should I do if my laptop software crashes repeatedly?
+A: First, attempt a standard reboot. If the issue persists, check for pending operating system updates. If updates do not resolve the crash, submit an IT support ticket with your device serial number and error logs.
+
+Q: Are external USB storage devices allowed on company computers?
+A: For security reasons, unencrypted personal USB drives are strictly blocked by endpoint protection software. Only encrypted corporate-issued USB drives may be used for data transfer.
