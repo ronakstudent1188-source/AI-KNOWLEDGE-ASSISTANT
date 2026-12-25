@@ -1,4 +1,6 @@
 import os
+import json
+from pathlib import Path
 
 # ==========================================
 # CONSTANTS & CONFIGURATION (Topics 1, 2, 9, 10)
@@ -16,45 +18,79 @@ app_config = {
     "memory_enabled": True
 }
 
+BASE_DIR = Path(__file__).resolve().parent
+KNOWLEDGE_FOLDER = BASE_DIR / "knowledge_base"
+CONVERSATION_FILE = BASE_DIR / "conversation_history.json"
+
 # ==========================================
 # FILE MANAGEMENT & SEARCH (Topics 8, 11, 12)
 # ==========================================
 def load_knowledge_files():
     """Reads TXT files from the knowledge_base folder with error handling."""
     kb_data = {}
-    folder_path = "knowledge_base"
+    folder_path = KNOWLEDGE_FOLDER
     
     try:
-        if not os.path.exists(folder_path):
+        if not folder_path.exists():
             raise FileNotFoundError(f"The directory '{folder_path}' was not found.")
             
-        files = os.listdir(folder_path)
-        for file_name in files:
-            if file_name.endswith(".txt"):
-                file_path = os.path.join(folder_path, file_name)
-                with open(file_path, "r", encoding="utf-8") as f:
-                    kb_data[file_name] = f.read()
+        for file_path in sorted(folder_path.iterdir()):
+            if file_path.suffix.lower() == ".txt":
+                with file_path.open("r", encoding="utf-8") as f:
+                    kb_data[file_path.name] = f.read()
                     
         if not kb_data:
-            print("⚠️ Warning: No .txt files found in knowledge_base folder.")
+            print("[Warning] No .txt files found in knowledge_base folder.")
             
     except FileNotFoundError as e:
-        print(f"❌ Error: {e}")
+        print(f"[Error] {e}")
     except Exception as e:
-        print(f"❌ Unexpected error while loading files: {e}")
+        print(f"[Error] Unexpected error while loading files: {e}")
         
     return kb_data
 
 def search_documents(query, kb_data):
-    """Searches knowledge base files for keyword matches and returns an excerpt."""
-    query_lower = query.lower()
+    """Returns the best keyword-matched excerpt and source filename."""
+    query_words = [word for word in normalize_question(query).split() if len(word) > 2]
+    if not query_words:
+        return "No matching information found in local knowledge documents.", "None"
+
+    ignored_words = {
+        "the", "and", "what", "when", "where", "which", "should", "does",
+        "have", "can", "for", "not", "in", "my", "please", "about", "documents"
+    }
+    keywords = [word for word in query_words if word not in ignored_words] or query_words
+    keywords = [word for word in keywords if word not in ignored_words]
+    if not keywords:
+        return "No matching information found in local knowledge documents.", "None"
+
+    best_match = None
+    best_score = 0
+
     for filename, content in kb_data.items():
-        if any(word in content.lower() for word in query_lower.split()):
-            lines = content.split('\n')
-            snippet = lines[1] if len(lines) > 1 else content[:150]
-            return snippet, filename
+        content_lower = content.lower()
+        lines = [line.strip() for line in content.splitlines() if line.strip()]
+        for index, line in enumerate(lines):
+            line_lower = line.lower()
+            score = sum(1 for word in keywords if word in line_lower)
+            required_score = 1 if len(keywords) == 1 else 2
+            if score >= required_score and score > best_score:
+                best_score = score
+                best_match = (line, filename)
+                if index + 1 < len(lines):
+                    continuation = lines[index + 1].strip()
+                    best_match = (f"{line} {continuation}", filename)
+
+    if best_match:
+        return best_match
             
     return "No matching information found in local knowledge documents.", "None"
+
+def normalize_question(question):
+    """Normalizes whitespace and case for duplicate detection."""
+    if not question:
+        return ""
+    return " ".join(question.lower().split())
 
 # ==========================================
 # PROMPT CLEANING & ROUTING (Topics 4, 7)
@@ -63,7 +99,7 @@ def clean_prompt(raw_prompt):
     """Cleans leading/trailing whitespace and normalizes the prompt."""
     if not raw_prompt:
         return ""
-    return raw_prompt.strip()
+    return " ".join(raw_prompt.strip().split())
 
 # ==========================================
 # RESPONSE GENERATION (Topics 3, 5, 9)
@@ -81,7 +117,7 @@ def generate_response(question, kb_data):
         }
         
     answer_text, source_file = search_documents(cleaned_q, kb_data)
-    token_estimate = len(cleaned_q.split()) + len(answer_text.split())
+    token_estimate = calculate_token_usage(cleaned_q, answer_text)
     
     response = {
         "status": "success",
@@ -100,8 +136,56 @@ def summarize_document(kb_data):
     summary_output = "--- Document Summaries ---\n"
     for filename, content in kb_data.items():
         word_count = len(content.split())
-        summary_output += f"• File: {filename} | Total Words: {word_count}\n"
+        summary_output += f"- File: {filename} | Total Words: {word_count}\n"
     return summary_output
+
+def calculate_token_usage(question, answer):
+    """Provides a deterministic estimated token usage count."""
+    return len(question.split()) + len(answer.split())
+
+def save_conversation(chat_history, file_path=CONVERSATION_FILE):
+    """Persists conversation data as JSON and reports save failures."""
+    try:
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(chat_history, f, indent=2, ensure_ascii=False)
+        return True
+    except (OSError, TypeError, ValueError) as error:
+        print(f"[Error] Could not save conversation: {error}")
+        return False
+
+def load_conversation(file_path=CONVERSATION_FILE):
+    """Loads and validates saved conversation JSON."""
+    if not os.path.exists(file_path):
+        return []
+
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, list):
+            print("[Error] Saved conversation data is invalid; expected a JSON list.")
+            return []
+        return data
+    except json.JSONDecodeError as error:
+        print(f"[Error] Saved conversation JSON is malformed: {error}")
+        return []
+    except (OSError, TypeError) as error:
+        print(f"[Error] Could not load conversation: {error}")
+        return []
+
+def display_chat_history(chat_history):
+    """Displays conversation history and the total question count."""
+    print("\n--- CONVERSATION HISTORY ---")
+    if not chat_history:
+        print("No history recorded yet.")
+        print("Total Questions Asked: 0")
+        return
+
+    for idx, record in enumerate(chat_history, 1):
+        print(f"\n[Query {idx}]")
+        print(f"Q: {record['request']['question']}")
+        print(f"A: {record['response']['answer']}")
+        print(f"Source: {record['response']['source']}")
+    print(f"\nTotal Questions Asked: {len(chat_history)}")
 
 # ==========================================
 # MAIN INTERACTION LOOP (Topics 5, 8, 10, 12)
@@ -109,9 +193,20 @@ def summarize_document(kb_data):
 def main():
     kb_data = load_knowledge_files()
     
-    chat_history = []
+    chat_history = load_conversation()
     unique_questions_set = set()
     duplicate_count = 0
+
+    for record in chat_history:
+        try:
+            question = normalize_question(record["request"]["question"])
+            if question:
+                if question in unique_questions_set:
+                    duplicate_count += 1
+                else:
+                    unique_questions_set.add(question)
+        except (KeyError, TypeError):
+            print("[Warning] Ignoring malformed conversation history entry.")
     
     print(f"\n========================================")
     print(f"  Welcome to {app_config['app_name']}! ")
@@ -134,13 +229,13 @@ def main():
             cleaned_input = clean_prompt(user_input)
             
             if not cleaned_input:
-                print("❌ Error: Blank questions are not allowed.")
+                print("[Error] Blank questions are not allowed.")
                 continue
                 
-            normalized_q = cleaned_input.lower()
+            normalized_q = normalize_question(cleaned_input)
             if normalized_q in unique_questions_set:
                 duplicate_count += 1
-                print("ℹ️ Note: You have asked a similar question before!")
+                print("[Note] You have asked a similar question before!")
             else:
                 unique_questions_set.add(normalized_q)
                 
@@ -154,48 +249,41 @@ def main():
             response_data = generate_response(request_data["question"], kb_data)
             
             if response_data["status"] == "success":
-                print(f"\n💡 Answer: {response_data['answer']}")
-                print(f"📄 Source: {response_data['source']}")
-                print(f"🔢 Token Estimate: {response_data['tokens_used']}")
+                print(f"\nAnswer: {response_data['answer']}")
+                print(f"Source: {response_data['source']}")
+                print(f"Token Estimate: {response_data['tokens_used']}")
             else:
-                print(f"\n❌ {response_data['answer']}")
+                print(f"\n[Error] {response_data['answer']}")
                 
             chat_history.append({
                 "request": request_data,
                 "response": response_data
             })
+            save_conversation(chat_history)
             
         elif choice == "2":
             print("\n" + summarize_document(kb_data))
             
         elif choice == "3":
-            print("\n--- CONVERSATION HISTORY ---")
-            if not chat_history:
-                print("No history recorded yet.")
-            else:
-                for idx, record in enumerate(chat_history, 1):
-                    print(f"\n[Query {idx}]")
-                    print(f"Q: {record['request']['question']}")
-                    print(f"A: {record['response']['answer']}")
-                    print(f"Source: {record['response']['source']}")
-            print(f"Total Questions Asked: {len(chat_history)}")
+            display_chat_history(chat_history)
             
         elif choice == "4":
             print("\n--- APPLICATION CONFIGURATION ---")
             for key, value in app_config.items():
-                print(f"• {key}: {value}")
+                print(f"- {key}: {value}")
                 
         elif choice == "5":
             print("\n--- UNIQUE QUESTIONS & STATS ---")
-            print(f"• Total Unique Questions: {len(unique_questions_set)}")
-            print(f"• Duplicate Questions Detected: {duplicate_count}")
+            print(f"- Total Unique Questions: {len(unique_questions_set)}")
+            print(f"- Duplicate Questions Detected: {duplicate_count}")
             
         elif choice == "6":
+            save_conversation(chat_history)
             print("\nExiting application. Have a great day!")
             break
             
         else:
-            print("❌ Invalid menu selection. Please choose a number between 1 and 6.")
+            print("[Error] Invalid menu selection. Please choose a number between 1 and 6.")
 
 if __name__ == "__main__":
     main()
